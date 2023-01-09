@@ -245,6 +245,10 @@ main();
             //we add desc from cstv
             programme.description = CSTVInfo.description;
           }
+
+          if (infoCSFD?.countries){
+            programme.countries = infoCSFD.countries;
+          }
           //log.info(programme.description)
           //!!!add extra info into programme.description HERE!!!
           let descFirsLine = "";
@@ -275,6 +279,20 @@ main();
               descFirsLine = descFirsLine + genresCZ[i];
             }
           }
+          //add countries to description
+          if (infoCSFD?.countries?.length > 0){
+            if (descFirsLine != ""){
+              //there is already something. lets add -
+              descFirsLine += ` - `;
+            }
+            for (let i in infoCSFD.countries){
+              if (i > 0){
+                descFirsLine = descFirsLine + `/`;
+              }
+              descFirsLine = descFirsLine + infoCSFD.countries[i];
+            }
+          }
+
           if (descFirsLine){
             //add first line if there is any
             programme.description = `${descFirsLine}\n${programme.description}`
@@ -520,7 +538,8 @@ async function getProgrammeExtendedInfo(_stvInfo){
         "rating": extendedInfo.rating,
         "poster": extendedInfo.poster,
         "episodeNum": extendedInfo.episodeNum,
-        "creators": extendedInfo.creators
+        "creators": extendedInfo.creators,
+        "countries": extendedInfo.origins
       }
       //saveCached(csfdProgUrl, extendedInfo);
       saveCached(stvExtendedInfo.csfdLink, dataToCache);

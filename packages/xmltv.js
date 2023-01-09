@@ -123,6 +123,7 @@ class XmlTv {
                         src: p.poster?.value
                     }
                 },
+                country: p.countries,
             }
     
             this._removeUndefineds(xmlP)
