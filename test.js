@@ -5,7 +5,7 @@ const parse5 = require('parse5');
 //var soup = new JSSoup('<tag id="hi" class="banner">hello</tag>');
 let link = "https://sledovanitv.cz/epg/event/prima_krimi%3A20221222748ef6a9cfc135f7e85dcb7648a9c746"
 //var xpath = require("xpath");
-const xpath = require("xpath-html");
+//const xpath = require("xpath-html");
 const {csfd} = require("node-csfd-api");
 //const osmosis = require("osmosis");
 
@@ -14,9 +14,9 @@ main()
 
 async function main(){
 	//sms();
-	//grabCsfd();
+	grabCsfd();
 	//grabCSTV();
-	checkDST();
+	//checkDST();
 	return;
 	}
 
@@ -107,8 +107,8 @@ async function grabCsfd(_title, _year){
 	//let name = "kašpárek";
 	//let year = 1980
 	//let res = await csfd.search('Dobré ráno');
-	//let res = await csfd.search('Červený trpaslík XI (4)');
-	let res = await csfd.movie(`77193`)
+	let res = await csfd.search('cerveny trpaslik'); // XI (4)
+	//let res = await csfd.movie(`77193`)
 	//let res = await csfd.movie(`456346`)
 	let movies = res;
 	console.log(movies)
@@ -262,6 +262,7 @@ async function grabCSTV(){
 
 		/* @return A timezone offset in minutes */
 		const getOffset = (timeZone = 'UTC', date = new Date()) => {
+			//timezone is js specific, so for my use it is Europe/Prague
 		  const utcDate = new Date(date.toLocaleString('en-US', { timeZone: 'UTC' }));
 		  const tzDate = new Date(date.toLocaleString('en-US', { timeZone }));
 		  return (tzDate.getTime() - utcDate.getTime()) / (6e4 * 60);

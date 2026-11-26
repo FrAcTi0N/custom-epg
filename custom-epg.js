@@ -27,6 +27,12 @@ rating
 const axios = require('axios');
 //const prettify = require('html-prettify');
 var JSSoup = require('jssoup').default;
+var convert = require('xml-js');
+//const dayjs = require('dayjs');
+//const utc = require('dayjs/plugin/utc');
+//dayjs.extend(utc)
+//dayjs.extend(timezone)
+//dayjs.extend(customParseFormat)
 const {csfd} = require("node-csfd-api");
 //var convert = require('xml-js');
 const XmlTv = require('./packages/xmltv');
@@ -40,23 +46,26 @@ const fs = require(`fs`)
 const path = require("path");
 
 
+
 //Load seetings from ./config/default.toml
-let channelIds = config.get(`channelIds`)
+const service = config.get(`service`);
+let channelIds = config.get(`channelIds-${service}`);
+const channelsPlusOne = config.get(`channelsPlusOne-${service}`);
 //channelIds = ["ctdecko"]
 //channelIds = ["fanda"]
 //channelIds = ["primacomedy"];
 //channelIds = ["ct24"]
 //channelIds = ["ct1", "ct2", "ct24", "ctdecko", "ctart", "ct4sport"]
 const channelsCTMap = {
-  "ct1": "ct1",
-  "ct2": "ct2",
-  "ct24": "ct24",
-  "ctdecko": "ct5",
-  "ctart": "ct6",
-  "ct4sport": "ct4"
+  "1": "ct1",
+  "2": "ct2",
+  "24": "ct24",
+  "357": "ct5",
+  "358": "ct6",
+  "ct4sport": "18"
 }
 
-const channelsPlusOne = config.get(`channelsPlusOne`);
+
 const timezone = config.get(`timezone`);
 const days = config.get(`days`);
 const daysBack = config.get(`daysBack`);
@@ -70,7 +79,9 @@ Logger.setSeverity(config.get(`logLevel`))
 Logger.setLogPath(`./logger.log`,`./`);
 let log = Logger.getLogger("MAIN");
   
-  
+
+let scrapeFdb = require(`./packages/scrapeFdb.js`);
+scrapeFdb.init(axios, JSSoup);  
 main();
 
   async function main(){
@@ -78,6 +89,7 @@ main();
     //log.debug("uknown genres", genresMap.unknown);
 
     let startTime = new Date();
+    log.info(`Using ${service} service`);
     log.info(`Channels: ${channelIds.length}`);
     log.info(`Days: ${days}`)
     log.info(`Days back: ${daysBack}`);
@@ -85,8 +97,8 @@ main();
     await cleanCache(); //we clean cache files first...
     //add header to xml
     const xml = new XmlTv({
-        sourceInfoUrl: 'https://sledovanitv.cz/ott/welcome',
-        sourceInfoName: 'sledovanitv.cz with csfd extended info'
+        sourceInfoUrl: 'https://mujtvprogram.cz',
+        sourceInfoName: 'mujtvprogram.cz with csfd and ct extended info'
     })
 
   	//get channels and add them to xml
@@ -113,6 +125,7 @@ main();
         channel.id = channel.id + `+1`;
         channel.displayNames[0] = channel.displayNames + "+1";//its and array and i dont want to solve it now..
         xml.addChannel(channel);
+        log.info(`Adding ${channel.displayNames[0]} channel.`)
       }
     }
 
@@ -122,12 +135,15 @@ main();
     let dayLoops = days + daysBack;
     let dayDiff = -days;
     let firstDay = new Date(new Date().setDate(new Date().getDate()-daysBack));
+    //let dayNum = -daysBack;
     //log.info(`Start date: ${firstDay}, loops: ${dayLoops}`);
     //return;
     //we loop through desired days...
     for (let x = 0; x < dayLoops; x++){
       //let date = new Date(new Date().setDate(new Date().getDate()-dayDiff));
       //let date = firstDay + x;
+      //dayNum=dayNum+x
+      let dayNum = -daysBack + x;
       let date = new Date(new Date().setDate(new Date().getDate()-daysBack + x)); //first date + loop
       let timeshift = getOffset(date, timezone); //we get and offset for specifies timezone
       let offsetType = `+`;
@@ -138,7 +154,7 @@ main();
       let tzString = await getTZString(timeshift);
       dayDiff++;//we add plus one for next loop...
       //log.info(`\n\n${dateString}`);
-      process.stdout.write(`\n\n${dateString} / offset ${offsetType}${timeshift} hour(s) / day ${x+1}/${dayLoops}`);
+      process.stdout.write(`\n\n${dateString} / offset ${offsetType}${timeshift} hour(s) / day ${x+1}/${dayLoops} (dayNum ${dayNum})`);
       //we loop throug all channels
       for (let i in channels){
         channel = channels[i];
@@ -146,7 +162,8 @@ main();
         //log.info(`\n${channel.name} -`)
         process.stdout.write(`\n${channel.name} \t`)
         //get all programs for specific date
-        let programmes = await getProgrammes(channel.id, dateString);
+        let programmes = await getProgrammes(channel, dateString, dayNum);
+        //console.log(programmes);
         //let CSTVXml;
         var CSTVSoup;
         if (channel.id in channelsCTMap){
@@ -169,168 +186,28 @@ main();
         //will also want to add star rating, year, poster
         //log.info(programmes);
         for (let i in programmes){
-          process.stdout.write(`-`)
-          let programme = programmes[i];
+          //process.stdout.write(`-`)
+          //log.info(programmes[i])
+          let programme = await getCached(programmes[i].id);
+          if (programme == false){programme = programmes[i]};
+          //log.info(programme);
+          if (programme.cached){
+            //log.info("Already cached");
+            process.stdout.write(`C`);
+            //log.info(programme);
+          } else {
+            programme = await scrapeSites(programme, channel.id, CSTVSoup);
+            //log.info("scraping");
+            process.stdout.write(`N`);
+          }
+          //let programme = programmes[i];
           //if ("ctdecko" in k or "ctart" in k) and ("Přestávka ve vysílání" in title):
           if ((channel.id == `ctdecko` || channel.id == `ctart`) && programme.title.includes('Přestávka ve vysílání')){
             //we do not want to add this programme, because we merge these 2 epgs in tvheadend...
             continue;
           }
-          //let stvProgSoup = await get stvProgSoup(programme.eventId);
-          let CSTVInfo;
-          if (CSTVSoup){
-            CSTVInfo = await grabCSTV(CSTVSoup, programme);
-          }
+
           
-          let infoCSFD = await getProgrammeExtendedInfo(programme) || false;
-          //map genres
-          let genresCZ = infoCSFD.genres || [];
-          //log.info("X", genresCZ);
-          if (genresCZ.length < 1 && CSTVInfo?.genre){
-            //log.info("gotcha")
-            genresCZ.push(CSTVInfo?.genre)
-          }
-          let genresKodi = await mapGenres(genresCZ);
-          //log.info(CSTVInfo)
-          //log.info(genresCZ)
-          //log.info(infoCSFD);
-          //add episode number
-          let episodeNum;
-          //log.debug(infoCSFD)
-          //log.debug(infoCSFD.episodeNum)
-          /*if (infoCSFD && infoCSFD.episodeNum){
-            let epNumMatchResult = infoCSFD.episodeNum.match(/S(\d+)\s?Ep?(\d+)/)
-            if (epNumMatchResult) {
-                episodeNum = {
-                    system: 'xmltv_ns',
-                    value: `${parseInt(epNumMatchResult[1]) - 1}.${parseInt(epNumMatchResult[2]) - 1}.0/0`
-                }
-              }
-          }*/
-          if (infoCSFD.csfd && infoCSFD.episodeNum){
-            episodeNum = {
-                    system: 'onscreen',
-                    value: infoCSFD.episodeNum           
-              }
-            
-          }
-          //add poster
-          let poster;
-          if (infoCSFD.csfd && infoCSFD.poster){
-            poster = {
-                    type: 'poster',
-                    value: infoCSFD.poster           
-              }
-          } else if (CSTVInfo?.poster){
-            poster = {
-                    type: 'poster',
-                    value: CSTVInfo.poster           
-              }
-          }
-          //log.debug(episodeNum)
-          //get rating and add it to title
-          if (infoCSFD.csfd && infoCSFD.rating){
-            programme.title += ` (${infoCSFD.rating}%)`
-          };
-          //use csfd description if any
-          //log.info("\n\nXXXX", programme.title);
-          //log.info("STV", programme.description);
-          //log.info("CSFD", infoCSFD);
-          //log.error(infoCSFD.descriptions.length)
-          if (infoCSFD.csfd && infoCSFD.descriptions && infoCSFD.descriptions.length > 0){
-            //log.error(infoCSFD.descriptions);
-            //jwe add just first csfd description
-            programme.description = infoCSFD.descriptions[Object.keys(infoCSFD.descriptions)[0]];
-          } else if (CSTVInfo?.description && !programme.description){
-            //we add desc from cstv
-            programme.description = CSTVInfo.description;
-          }
-          //log.info(programme.description)
-          //!!!add extra info into programme.description HERE!!!
-          let descFirsLine = "";
-          if (infoCSFD.csfd && infoCSFD.episodeNum != null){
-            descFirsLine = infoCSFD.episodeNum;
-          }
-          if (infoCSFD.csfd && infoCSFD.year){
-            if (descFirsLine != ""){
-              descFirsLine += ` - `
-            }
-            //lets add year to the first line
-            descFirsLine = descFirsLine + infoCSFD.year;
-          }
-          //log.debug(genresCZ);
-          if (genresCZ.length > 0){
-            //lets add cz genres to first line
-            //log.debug(`gonna add genres`)
-            if (descFirsLine != ""){
-              //there is already a year. lets add -
-              descFirsLine += ` - `;
-            }
-            //lets loop through genres and add them
-            for (let i in genresCZ){
-              //log.debug(`adding ${genresCZ[i]}`)
-              if (i > 0){
-                descFirsLine = descFirsLine + `/`
-              }
-              descFirsLine = descFirsLine + genresCZ[i];
-            }
-          }
-          if (descFirsLine){
-            //add first line if there is any
-            programme.description = `${descFirsLine}\n${programme.description}`
-          }
-          //add info after desc
-          let descLastLine = "";
-          if (infoCSFD.csfd && infoCSFD.creators.directors){
-            //we add direcotors here
-            let directors = infoCSFD.creators.directors;
-            for (let i in directors){
-              if ( i > 2){
-                //we want to add max 3 directors
-                break;
-              }
-              let director = directors[i];
-              if (i == 0){
-                descLastLine = descLastLine + `Directed by: `
-              } else {
-                descLastLine = descLastLine + ` / `
-              }
-              descLastLine = descLastLine + director.name
-            }
-          }
-          if (infoCSFD.csfd && infoCSFD.creators.actors){
-            if (descLastLine != ""){
-              //we add a new line, if there is anything in last line...
-              descLastLine = descLastLine + "\n"
-            }
-            //we add direcotors here
-            let actors = infoCSFD.creators.actors;
-            for (let i in actors){
-              if ( i > 4){
-                //we want to add max 5 actors
-                break;
-              }
-              let actor = actors[i];
-              if (i == 0){
-                descLastLine = descLastLine + `Actors: `
-              } else {
-                descLastLine = descLastLine + ` / `
-              }
-              descLastLine = descLastLine + actor.name
-            }
-          }
-
-
-          if (descLastLine != ""){
-            //and finally add it here
-            programme.description = programme.description + "\n" + descLastLine;
-          }
-
-          //we need to format time to xmltv format...
-          programme.startTime = await formatTime(programme.startTime);
-          programme.endTime = await formatTime(programme.endTime);
-          //log.info("PXXXXXX", programme);
-          //log.info("EXXXTRAAA", extra);
           let programmeToAdd = {
             "channel": channel.id,
             "start": programme.startTime + tzString,
@@ -338,11 +215,14 @@ main();
             "title": programme.title,
             "desc": programme.description,
             "date": programme.year,
-            "categories": genresKodi,
+            "categories": programme.genresKodi,
             "rating":"",
-            "episodeNum": episodeNum,
-            "poster": poster
+            "episodeNum": programme.episodeNum,
+            "poster": programme.poster,
+            "url": programme.fdbUrl,
+            "url": programme.csfdLink
           };
+          //log.info("TO ADD",programmeToAdd)
           //and we finally ad it
           xml.addProgramme(programmeToAdd);
           //we also add +1 if needed
@@ -353,6 +233,13 @@ main();
             programmeToAdd.stop = programme.endTime + tzStringMinusOne;
             xml.addProgramme(programmeToAdd);
           }
+          //we save it here
+          if (!programme.cached){
+            //not cached yet, lets do that
+            programme.cached = true;
+            await saveCached(programme.id, programme)
+          }
+          process.stdout.write(`|`);
 
         }
 
@@ -416,88 +303,302 @@ function formatTime(_time){
   //!!!!we need to solve TS here!!!!!
   //x["startTime"].replace("-", "").replace(" ", "").replace(":", "") + "00" + TS
   //let time = _time.replace("-", "").replace(" ", "").replace(":", "")+ "00" + TS;
-  let time = _time.replaceAll("-", "").replace(" ", "").replace(":", "")+ "00";
+  //log.info("Otime", _time);
+  let time = _time.replaceAll("-", "").replaceAll(".", "").replace(" ", "").replace(":", "")+ "00";
+  //log.info("Ftime", time);
   return time;
 }
 
-async function getProgrammeExtendedInfo(_stvInfo){
-  //log.info(_stvInfo)
-    //get CSFD link, false if not in stv page
-    //let csfdProgUrl = await scrapeCSFDLink(_eventId);
-    //log.info("X1" + _stvInfo.title);
-    //log.info("XXX",  _stvInfo)
-    let stvExtendedInfo = await scrapeCSFDLink(_stvInfo);
-    //log.info(stvExtendedInfo);
-    /*
-    let stvProgPage = await getRequest(stvProgUrl, true);//we add true to save only csfd url in scrapeCSFDLink
-
-    //extract csfd link, if anyh
-    let soup = await new JSSoup(stvProgPage);
-    //log.info("SOUP: ", soup)
-    //return;
-   
-    let a = await soup.findAll("a");
-    //log.info(`A: ${a}`);
-    let csfdProgUrl = false;
-    for (let i in a){
-      //console.log(a[i].attrs)
-      let atrs = a[i].attrs;
-      if (atrs.href.includes(`https://www.csfd.cz`)){
-        csfdProgUrl = atrs.href;
+async function scrapeSites(_programme, _channelId, _CSTVSoup){
+  let programme = _programme;
+  //log.info("PPPP ", programme);
+  //lets format episode num
+  //let episodeNum;
+  if (programme.episode[0] || programme.episode[1]){
+    //log.info(`we have episode ${programme.episode}`)
+    programme.episodeNum = {
+            system: 'onscreen',
+            value: await parseEpisodeNum(programme.episode)         
       }
+  }
+  async function parseEpisodeNum(_episode){
+    let episodeNum = "";
+    if (_episode[0]){
+      episodeNum += `S${_episode[0]}`;
     }
-    */
-    //let csfdTitleSearch = false;
-    //if (!stvExtendedInfo.csfdLink){
-    //  log.info("XXX",  _stvInfo)
-    //}
-    
-    //if (!stvExtendedInfo.csfdLink && _stvInfo.title && _stvInfo.year){
+    if (_episode[1]){
+      episodeNum += `E${_episode[1]}`;
+    }
+    //log.info(`EPISODENUM`, episodeNum);
+    return episodeNum; 
+  }
 
-    //log.info(stvExtendedInfo);
-    if (!stvExtendedInfo.csfdLink){
-      //log.info(`No CSFD link for ${stvProgUrl}`);
-      //log.info(`X`)
-      stvExtendedInfo.csfd = false;
-      process.stdout.write(`X`)
-      return (stvExtendedInfo);
+  //let stvProgSoup = await get stvProgSoup(programme.eventId);
+  let CSTVInfo;
+  if (_CSTVSoup){
+    CSTVInfo = await grabCSTV(_CSTVSoup, programme);
+  }
+  if (CSTVInfo){
+    //we cstv into programme to save it later
+    programme.CSTVInfo = CSTVInfo;
+    process.stdout.write(`T`)
+  }
+  
+  let infoCSFD = await getProgrammeExtendedInfo(programme) || false;
+  //console.log("Y", infoCSFD)
+  //log.info("Info CSFD ", infoCSFD);
+  //map genres
+  let genresCZ = infoCSFD.genres || programme.category || [];
+  //log.info("X", genresCZ);
+  if (genresCZ.length < 1 && CSTVInfo?.genre){
+    //log.info("gotcha")
+    genresCZ.push(CSTVInfo?.genre)
+  }
+  //let genresKodi = []
+  //log.info("genresCZ ", genresCZ);
+  //log.info("p cat ", programme.category)
+  //if (genresCZ.length == [undefined]){
+    programme.genresKodi = await mapGenres(genresCZ);
+  //}
+  //log.info(CSTVInfo)
+  //log.info(genresCZ)
+  //log.info(infoCSFD);
+  //add episode number
+  
+  
+  //log.debug(infoCSFD)
+  //log.debug(infoCSFD.episodeNum)
+  /*if (infoCSFD && infoCSFD.episodeNum){
+    let epNumMatchResult = infoCSFD.episodeNum.match(/S(\d+)\s?Ep?(\d+)/)
+    if (epNumMatchResult) {
+        episodeNum = {
+            system: 'xmltv_ns',
+            value: `${parseInt(epNumMatchResult[1]) - 1}.${parseInt(epNumMatchResult[2]) - 1}.0/0`
+        }
+      }
+  }*/
+  /*if (infoCSFD.csfd && infoCSFD.episodeNum){
+    episodeNum = {
+            system: 'onscreen',
+            value: infoCSFD.episodeNum           
+      }
+    
+  }*/
+  //log.info("!!!!POSTER",infoCSFD);
+  //add poster
+  //let poster;
+  if (infoCSFD?.poster){
+    programme.poster = {
+            type: 'poster',
+            value: infoCSFD.poster           
+      }
+  } else if (CSTVInfo?.poster){
+    programme.poster = {
+            type: 'poster',
+            value: CSTVInfo.poster           
+      }
+  }
+  //log.debug(episodeNum)
+  //get rating and add it to title
+  if (infoCSFD.csfd && infoCSFD.rating){
+    programme.csfRating = infoCSFD.rating;
+    programme.title += ` (${infoCSFD.rating}%)`
+  } else if (programme?.fdbRating != 0 && !infoCSFD.rating){
+    programme.title += ` (${programme.fdbRating}%)`
+  };
+  //use csfd description if any
+  //log.info("\n\nXXXX", programme.title);
+  //log.info("STV", programme.description);
+  //log.info("CSFD", infoCSFD);
+  //log.error(infoCSFD.descriptions.length)
+  if (infoCSFD.csfd && infoCSFD.descriptions && infoCSFD.descriptions.length > 0){
+    //log.error(infoCSFD.descriptions);
+    //jwe add just first csfd description
+    programme.description = infoCSFD.descriptions[Object.keys(infoCSFD.descriptions)[0]];
+  } else if (CSTVInfo?.description && !programme.description){
+    //we add desc from cstv
+    programme.description = CSTVInfo.description;
+  }
+  //log.info(programme.description)
+  //!!!add extra info into programme.description HERE!!!
+  let descFirsLine = "";
+  //add episode num do first line description
+  //log.info(programme.episodeNum)
+  if (programme.episodeNum?.value){
+    descFirsLine = programme.episodeNum?.value || "";
+  }
+  //add year into first line desc
+  if (programme.year || infoCSFD?.year){
+    if (descFirsLine != ""){
+      descFirsLine += ` - `
+    }
+    //lets add year to the first line
+    descFirsLine = descFirsLine + programme.year || infoCSFD.year;
+  }
+  //add genre to first line
+  //log.debug(genresCZ);
+  if (genresCZ.length > 0){
+    //lets add cz genres to first line
+    //log.debug(`gonna add genres`)
+    if (descFirsLine != ""){
+      //there is already a year. lets add -
+      descFirsLine += ` - `;
+    }
+    //lets loop through genres and add them
+    for (let i in genresCZ){
+      //log.debug(`adding ${genresCZ[i]}`)
+      if (i > 0){
+        descFirsLine = descFirsLine + `/`
+      }
+      descFirsLine = descFirsLine + genresCZ[i];
+    }
+  }
+  //finally add description
+  if (descFirsLine){
+    //add first line if there is any
+    programme.description = `${descFirsLine}\n${programme.description}`
+  }
+  //add info after desc
+  let descLastLine = "";
+  if (infoCSFD.csfd && infoCSFD.creators?.directors){
+    //we add direcotors here
+    let directors = infoCSFD.creators.directors;
+    for (let i in directors){
+      if ( i > 2){
+        //we want to add max 3 directors
+        break;
+      }
+      let director = directors[i];
+      if (i == 0){
+        descLastLine = descLastLine + `Directed by: `
+      } else {
+        descLastLine = descLastLine + ` / `
+      }
+      descLastLine = descLastLine + director.name
+    }
+  }
+  if (infoCSFD.csfd && infoCSFD.creators?.actors){
+    if (descLastLine != ""){
+      //we add a new line, if there is anything in last line...
+      descLastLine = descLastLine + "\n"
+    }
+    //we add actors here
+    let actors = infoCSFD.creators.actors;
+    for (let i in actors){
+      if ( i > 4){
+        //we want to add max 5 actors
+        break;
+      }
+      let actor = actors[i];
+      if (i == 0){
+        descLastLine = descLastLine + `Actors: `
+      } else {
+        descLastLine = descLastLine + ` / `
+      }
+      descLastLine = descLastLine + actor.name
+    }
+  }
+
+
+  if (descLastLine != ""){
+    //and finally add it here
+    programme.description = programme.description + "\n" + descLastLine;
+  }
+
+  //we need to format time to xmltv format...
+  programme.startTime = await formatTime(programme.startTime);
+  programme.endTime = await formatTime(programme.endTime);
+  //log.info("PXXXXXX", programme);
+  //log.info("EXXXTRAAA", extra);
+  return (programme);
+}
+
+async function getProgrammeExtendedInfo(_programme){
+  let programme = _programme;
+  //check if we didnt save this info by id
+  programme.csfdLink = await getCached(programme.id);
+  //check if not saved by csfd id
+  //saved? return saved and mark C
+  //not saved,
+    //get csfd link by title and year
+  //log.info(programme.csfdLink);
+  if (!programme.csfdLink){
+    //programm info not cached, try to fetch it.
+    try {
+        //log.info("XXXXX", programme);
+        programme.csfdLink = await getCsfdLinkByTitle(programme.title, programme.year)
+        //process.stdout.write(`N`);
+        programme.csfdLinkByTitle = true;
+      } catch (e){
+        //if for any reason we are unable to get csfd program info, we handle it as we dont have the csfd link...
+        programme.csfdLink = false;
+      }
+    } else {
+      //log.info("PCACHED")
+    }
+ 
+    if (!programme.csfdLink){
+      //no csfd link, give up
+      //process.stdout.write(`X`);
+      return;
+    }
+    //load cached csfd info, if we have some
+    let CSFDExtendedInfo = await getCached(programme.csfdLink);
+    if (!CSFDExtendedInfo){
+      //cahed not found, scrape new...
+      //log.info("EXT - scraping")
+      CSFDExtendedInfo = await scrapeCSFDLink(_programme);
+    } else {
+      //log.info("EXT cached");
+      process.stdout.write(`C`)
+      return (CSFDExtendedInfo);
+    }
+    if (!CSFDExtendedInfo.csfdLink){
+      //No CSFD info
+      CSFDExtendedInfo.csfd = false;
+      //process.stdout.write(`X`)
+      return (CSFDExtendedInfo);
+    } else {
+      //new scraped csfd info
+      process.stdout.write(`S`)
     }
     //log.info("XXX", stvExtendedInfo);
     //we should have a csfd p_link
     //log.info(`csfd p: ${csfdProgUrl}`)
     //lets grab the exgtended info by csfd library
-    let cached = await getCached(stvExtendedInfo.csfdLink);
-    if (cached){
+    //let cached = await getCached(CSFDExtendedInfo.csfdLink);
+    //if (cached){
       //we already have csfd data cached, so just return it...
       //log.info(`C`);
-      process.stdout.write(`C`)
-      return (cached);
-    }
-    let progId = stvExtendedInfo.csfdLink.replace("https://www.csfd.cz/film/", "");
+    //  process.stdout.write(`C`)
+    //  return (cached);
+    //}
+    let progId = CSFDExtendedInfo.csfdLink.replace("https://www.csfd.cz/film/", "");
     progId = progId.split("/")[0].toString();
     progId = progId.split("-")[0].toString();
     progId = progId.replace("/","");
     //console.log("csfd progId: " + progId)
-    let extendedInfo = false;
+    //let extendedInfo = false;
     try {
-      extendedInfo = await csfd.movie(progId);
+      CSFDExtendedInfo = await csfd.movie(progId);
     } catch (e){
       process.stdout.write(`E`);
-      return (stvExtendedInfo);
+      return (CSFDExtendedInfo);
     }
-    if (!extendedInfo?.poster && extendedInfo?.parentId){
+    //log.info("1111", CSFDExtendedInfo);
+    if (!CSFDExtendedInfo?.poster && CSFDExtendedInfo?.parentId){
       //we may have episode and to get the poster, we need to use parent id, that links to series...
       try {
-        let parentId = extendedInfo?.parentId;
+        let parentId = CSFDExtendedInfo?.parentId;
         while (parentId){
           //log.info("finding poster for " + parentId)
-          let extendedInfoParrent = await csfd.movie(parentId) || null;
+          let CSFDextendedInfoParrent = await csfd.movie(parentId) || null;
           //log.info("New parrent id: " + extendedInfoParrent.parentId);
-          if (extendedInfoParrent?.poster){
-            extendedInfo.poster = extendedInfoParrent.poster;
+          if (CSFDExtendedInfoParrent?.poster){
+            CSFDExtendedInfo.poster = CSFDExtendedInfoParrent.poster;
             break;
           } else {
-            parentId = extendedInfoParrent.parentId || null;
+            parentId = CSFDExtendedInfoParrent.parentId || null;
           }
         }
         //log.info("P2", extendedInfo.poster);
@@ -505,25 +606,30 @@ async function getProgrammeExtendedInfo(_stvInfo){
         //nothing here...
       }
     }
+    //log.info("XY", CSFDExtendedInfo);
     let dataToCache;
-    if (extendedInfo){
+    if (CSFDExtendedInfo){
       //new fetched CSFD data, lets save it into cache
       //log.info("N");
-      process.stdout.write(`N`);
+      //process.stdout.write(`N`);
       dataToCache = {
         "csfd": true,
-        "id": extendedInfo.id,
-        "title": extendedInfo.title,
-        "year": extendedInfo.year,
-        "descriptions": extendedInfo.descriptions,
-        "genres": extendedInfo.genres,
-        "rating": extendedInfo.rating,
-        "poster": extendedInfo.poster,
-        "episodeNum": extendedInfo.episodeNum,
-        "creators": extendedInfo.creators
+        "csfdid": progId,
+        "csfdLink": CSFDExtendedInfo.url,
+        "title": CSFDExtendedInfo.title,
+        "year": CSFDExtendedInfo.year,
+        "descriptions": CSFDExtendedInfo.descriptions,
+        "genres": CSFDExtendedInfo.genres,
+        "rating": CSFDExtendedInfo.rating,
+        "poster": CSFDExtendedInfo.poster,
+        //"episodeNum": CSFDExtendedInfo.episodeNum,
+        "creators": CSFDExtendedInfo.creators,
+        "country": CSFDExtendedInfo.origins
       }
       //saveCached(csfdProgUrl, extendedInfo);
-      saveCached(stvExtendedInfo.csfdLink, dataToCache);
+      //log.info("EEEE", CSFDExtendedInfo)
+      //We will not save it, we will save all info instead
+      //await saveCached(CSFDExtendedInfo.csfdLink, dataToCache);
     }
     return (dataToCache);
     //try {
@@ -533,61 +639,73 @@ async function getProgrammeExtendedInfo(_stvInfo){
 
 }
 
-async function scrapeCSFDLink(_stvInfo){
-    let stvProgUrl = "https://sledovanitv.cz/epg/event-new?eventId=" + _stvInfo.eventId;
-    let stvProgPage = await getRequest(stvProgUrl, true);//we add true to not save the page to cache, we will save only csfd link later here...
-    if (stvProgPage.cached){
-      //this is cached result
-      if (stvProgPage.csfdLinkByTitle){
-        process.stdout.write(`T`);
-      }
-      return (stvProgPage);
-    };
-    //this is not cached, so we need to extract CSFD page from the page and save just csfdLink
+async function scrapeCSFDLink(_programme){
+  //check if not cached already by id
+  //let progId = "https://sledovanitv.cz/epg/event-new?eventId=" + _programme.id;
+  //let programme = await getRequest(_programme.id, true);//we add true to not save the page to cache, we will save only csfd link later here...
+  let programme = await getCached(_programme.id);
+  //log.info(programme);
+  if (programme){
+    //this is cached result
+  //  if (programme.csfdLinkByTitle){
+      //process.stdout.write(`E`);
+  //  }
+    return (programme);
+  } else {
+    programme = _programme;
+  }
+  //this is not cached, so we need to extract CSFD page from the page and save just csfdLink
 
-    //extract csfd link, if anyh
-    let soup = await new JSSoup(stvProgPage);
+    //extract csfd link, if any
+    //let soup = await new JSSoup(programme);
     //log.info("SOUP: ", soup)
     //return;
    
-    let a = await soup.findAll("a");
+    //let a = await soup.findAll("a");
     //log.info(`A: ${a}`);
-    let csfdProgUrl = false;
-    for (let i in a){
+    //let csfdProgUrl = false;
+    //for (let i in a){
       //console.log(a[i].attrs)
-      let atrs = a[i].attrs;
-      if (atrs.href.includes(`https://www.csfd.cz`)){
-        csfdProgUrl = atrs.href;
-      }
-    }
-    let stvInfo = _stvInfo;
-    stvInfo.cached = true;
-    stvInfo.csfdLink = false;
+    //  let atrs = a[i].attrs;
+    //  if (atrs.href.includes(`https://www.csfd.cz`)){
+    //    csfdProgUrl = atrs.href;
+    //  }
+    //}
+    //let programme = _programme;
+    //programme.cached = true;
+    //programme.csfdLink = false;
+    //log.info(programme);
     //let dataToCache = {
     //  cached: true,
     //  csfdLink: false
     //}
-    if (csfdProgUrl){
+    //if (csfdProgUrl){
       //stvInfo.cached = true,
-      stvInfo.csfdLink = csfdProgUrl;
-    } else if (stvInfo.title){
-      //we dont have csfdLink, so we try to find it by name and year...
-      try {
-        stvInfo.csfdLink = await getCsfdLinkByTitle(stvInfo.title, stvInfo.year)
-        process.stdout.write(`T`);
-        stvInfo.csfdLinkByTitle = true;
-      } catch (e){
-        //if for any reason we are unable to get csfd program info, we handle it as we dont have the csfd link...
-        stvInfo.csfdLink = false;
-      }
+    //  programme.csfdLink = csfdProgUrl;
+    //} else if (programme.title){
+
+    //we dont have csfdLink, so we try to find it by name and year...
+    try {
+      //log.info("XXXXX", programme);
+      programme.csfdLink = await getCsfdLinkByTitle(programme.title, programme.year)
+      //process.stdout.write(`E`);
+      programme.csfdLinkByTitle = true;
+    } catch (e){
+      //if for any reason we are unable to get csfd program info, we handle it as we dont have the csfd link...
+      programme.csfdLink = false;
     }
+    //}
+
+    ////THIS NEEDS TO BE CHECKED and with fdb, if we have url
     //we also add stv genres here --> we will use em if there is no csfd link...
-    let genres = await getStvGenres(soup);
-    stvInfo.genres = genres;
+    //let genres = await getStvGenres(soup);
+    //programme.genres = genres;
     //save to cache here...
-    await saveCached(stvProgUrl, stvInfo);
-    //and return the csfd link, if we got it...
-    return (stvInfo);
+    //log.info("YY", programme);
+    //return;
+    await saveCached(programme.id, programme);
+    //and return the csfd info, if we got it...
+    return (programme);
 }
 
 async function getCsfdLinkByTitle(_title, _year){
@@ -598,13 +716,39 @@ async function getCsfdLinkByTitle(_title, _year){
   let movies = res.movies;
   //console.log(movies)
   let csfdLink;
-  for (let i in movies){
-    //console.log(`${movies[i].title}, ${movies[i].year}`);
-    if (movies[i].title.toLowerCase() == _title.toLowerCase() && movies[i].year == _year){
-      csfdLink = movies[i].url;
+  //log.info(movies);
+  //log.info(movies.length)
+  let match = "none"
+  if (movies.length == 1){
+    //we have just one result, get it without checking for year
+    match = "just 1"
+    csfdLink = movies[0].url
+  } else {
+    //we have more than 1 result, let's check it against year
+    for (let i in movies){
+      //console.log(`${movies[i].title}, ${movies[i].year}`);
+      if (movies[i].title.toLowerCase() == _title.toLowerCase()){
+        //we have a match by name, lets check for year as well
+        match = "by title"
+        csfdLink = movies[i].url;
+        if (movies[i].year == _year){
+          match = "by title & year"
+          //this should be the safest
+          break;
+        }  
+      }
     }
+
+    /*if (!csfdLink){
+      log.info("NO match");
+      //log.info(_title);
+      //log.info(movies)
+    }
+    */
   }
-  //console.log(csfdLink)
+  //log.info(`CSFD ext ${match}`);
+
+  //console.log("LINK" + csfdLink)
   return (csfdLink);
 }
 
@@ -723,6 +867,7 @@ async function getCached(_pLink){
 
 async function saveCached(_pLink, _page){
   //_plink = "foo"
+  //log.info("XXX", _pLink, _page);
   await cache.set(_pLink, _page)
   //.then(result => log.info(`saved to cache ${_pLink}`/* Success */))
 }
@@ -745,8 +890,46 @@ async function saveCached(_pLink, _page){
   log.info(`${filePath} saved`)
 }
 */
-
 async function getChannels(){
+  //select which channel we go for
+  if (service == 'mujTv'){
+    return await getChannelsMujTv();
+  } else if (service == "sledovaniTv"){
+    return await getChannelsSledovaniTv()
+  } else {
+    log.error(`Sorry, service ${service} no known for channels.`);
+    return;
+  }
+}
+
+async function getChannelsMujTv(){
+  //load and convert all channels from xml to json
+  let channelsAllXml = await fs.readFileSync('./mujtvprogram.cz.channels.xml');
+  let channelsAll = await JSON.parse(convert.xml2json(channelsAllXml, {compact: true, spaces: 1})).site.channels.channel
+  //let channelsSelected = ["cinemax"];
+  let channelsSelectedLC = channelIds.map(element => {
+    return element.toLowerCase();
+  });
+  //get channels and assign id and name
+  let channels = []
+  for (let i in channelsAll){
+      let channel = channelsAll[i];
+      //log.info(`Finding ${channel._text}`);
+      //console.log(channel._text);
+      if (channelsSelectedLC.indexOf(channel._text.toLowerCase()) != -1){
+        //log.info(`adding channel ${channel._text}`);
+        channels.push({
+          "id": channel._attributes.site_id,
+          "name": [channel._text.replace(" HD","")]//,
+          //"icon": null
+        });
+      }
+    }
+    //str.replace('one', '');
+  return(channels);
+}
+
+async function getChannelsSledovaniTv(){
 	let cLink = "http://felixtv.wz.cz/epg/channels.php"
 	let channelsAll = false;
 	let channelsSelected = [];
@@ -782,7 +965,183 @@ async function getChannels(){
   return(channelsSelected);
 }
 
-async function getProgrammes(_channelId, _date){
+//returning specific channel programme for specific date
+async function getProgrammes(_channel, _date, _dayNum){
+  //select which channel we go for
+  if (service == 'mujTv'){
+    return await getProgrammesMujTv(_channel, _date, _dayNum);
+  } else if (service == "SledovaniTv"){
+    return await getProgrammesSledovaniTv(_channel.id, _date);
+  } else {
+    log.error(`Sorry, service ${service} no known for programmes.`);
+    return;
+  }
+}
+
+async function getProgrammesMujTv(_channel, _date, _dayNum){
+  let channelId = _channel.id;
+  let dayNum = _dayNum;
+
+  //let data = {"channel_cid": _channel.id, "day": _dayNum}
+  //let link = "https://services.mujtvprogram.cz/tvprogram2services/services/tvprogrammelist_mobile.php"
+  let res;
+  for (let i = 0; i < 5; i++){
+    res = await axios.post(`https://services.mujtvprogram.cz/tvprogram2services/services/tvprogrammelist_mobile.php?channel_cid=${_channel.id}&day=${dayNum}`);
+    if (res){
+      break;
+    } else {
+      await sleep(1000)
+    }
+  }
+  let programmes = JSON.parse(convert.xml2json(res.data, {compact: true, spaces: 1}));
+  let programmesParsed = [];
+  programmes["tv-program-programmes"]["programme"]?.forEach (item=>{
+    //log.info("III ", item.fdbUrl);
+    
+    let parsedTitle = parseTitle(item.name._text);
+    //log.info(`parsedTitle2 ${parsedTitle}`);
+    programmesParsed.push({
+        title: parsedTitle[0],
+        //startTime: parseTime(item.startDate._text),
+        startTime: parseTime(item.startDate._text),
+        //endTime: parseTime(item.endDate._text),
+        endTime: parseTime(item.endDate._text),
+        description: parseDescription(item),
+        category: parseCategory(item),
+        year: item.year._text || "",
+        director: parseList(item.directors),
+        actor: parseList(item.actors),
+        fdbRating: item.fdbRating._text,
+        fdbUrl: item.fdbUrl._text,
+        id: item.id._text,
+        episode: [parsedTitle[1] || false, parsedTitle[2] || false]
+    })
+  })
+  //log.info(programmesParsed);
+  return (programmesParsed);
+
+  //helper functions
+  function parseTitle(_title){
+    let titleArray = _title.split(" ");
+    //log.info(`titleArray ${titleArray}`);
+
+    //log.info(_title);
+    //log.info(titleArray);
+    //log.info(titleArray[titleArray.length-1])
+    let lastElement = titleArray[titleArray.length-1];
+    let ep = "";
+    let series = "";
+    if (lastElement[0] == "(" && lastElement[lastElement.length-1] == ")"){
+      //log.info("going to parse ep!")
+      if (parseInt(lastElement.replaceAll("(", "").replaceAll(")", "")) > 0){
+        //we have ep number
+        ep = lastElement.replaceAll("(", "").replaceAll(")", "");
+        //remove /??? if ther is any
+        ep = ep.split("/")[0]
+        //log.info("ep " + ep);
+        titleArray.pop()
+        //we also try to check for series
+        let lasteElementMinus1 = titleArray[titleArray.length-1];
+        series = romanToInt(lasteElementMinus1);
+        if (series){
+          titleArray.pop();
+        }
+      }
+    };
+    let title = titleArray.join(` `);
+    //log.info(title)
+    //log.info(`S${series}e${ep}`);
+    return ([title, series, ep]);
+
+    //helper functions
+
+  //const s = "MCMLXXXIX";
+  // s = 1989
+  function romanToInt(s) {
+    let accumulator = 0;
+    const romanHash = {
+      I: 1,
+      V: 5,
+      X: 10,
+      L: 50,
+      C: 100,
+      D: 500,
+      M: 1000,
+    };
+    for (let i = 0; i < s.length; i++) {
+        if (s[i] === "I" && s[i + 1] === "V") {
+          accumulator += 4;
+          i++;
+        } else if (s[i] === "I" && s[i + 1] === "X") {
+          accumulator += 9;
+          i++;
+        } else if (s[i] === "X" && s[i + 1] === "L") {
+          accumulator += 40;
+          i++;
+        } else if (s[i] === "X" && s[i + 1] === "C") {
+          accumulator += 90;
+          i++;
+        } else if (s[i] === "C" && s[i + 1] === "D") {
+          accumulator += 400;
+          i++;
+        } else if (s[i] === "C" && s[i + 1] === "M") {
+          accumulator += 900;
+          i++;
+        } else {
+          accumulator += romanHash[s[i]];
+        }
+      }
+      return accumulator;
+    }
+  }
+
+  function parseItems(content) {
+    try {
+      const data = convert.xml2js(content, {
+        compact: true,
+        ignoreDeclaration: true,
+        ignoreAttributes: true
+      })
+      if (!data) return []
+      const programmes = data['tv-program-programmes'].programme
+      return programmes && Array.isArray(programmes) ? programmes : []
+    } catch (err) {
+      return []
+    }
+  }
+  function parseDescription(item) {
+    if (item.longDescription._text) return item.longDescription._text
+    if (item.shortDescription._text) return item.shortDescription._text
+    return null
+  }
+
+  function parseList(list) {
+    if (!list) return []
+    if (!list._text) return []
+    return typeof list._text === 'string' ? list._text.split(', ') : []
+  }
+  function parseTime(_time) {
+    //log.info(time);
+    //01.10.2023 22:50
+    //return dayjs.tz(time, 'DD.MM.YYYY HH.mm', 'Europe/Prague');
+    //log.info("OTime", _time);
+    //return dayjs(time,'DD.MM.YYYY HH:mm').format(`YYYYDDMMHHmm`);//DDMM must be exchanged otherwise it will not work...
+    let time = _time.split(" ")[1].split(":");
+    let date = _time.split(" ")[0].split(".");
+    //var formattedNumber = ("0" + myNumber).slice(-2);
+    //log.info("TTT", time);
+    //log.info("DDD", date);
+    return(`${date[2]}${("0" + date[1]).slice(-2)}${("0" + date[0]).slice(-2)}${("0" + time[0]).slice(-2)}${("0" + time[1]).slice(-2)}`);
+    //return dayjs(_time,'DD.MM.YYYY HH:mm').format(`YYYYMMDDHHmm`);
+  }
+
+  function parseCategory(item) {
+    if (!item['programme-type'].name._text) return [];
+    return [item['programme-type'].name._text]
+  }
+}
+
+async function getProgrammesSledovaniTv(_channelId, _date){
   //http://felixtv.wz.cz/epg/stv.php?ch=nova&d=2022-12-21
   //we get all programmes for channel for specific date from felix...
   let channelPLink = `http://felixtv.wz.cz/epg/stv.php?ch=${_channelId}&d=${_date}` 

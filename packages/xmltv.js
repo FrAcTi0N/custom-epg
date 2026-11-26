@@ -123,6 +123,7 @@ class XmlTv {
                         src: p.poster?.value
                     }
                 },
+                url: p.url,
             }
     
             this._removeUndefineds(xmlP)

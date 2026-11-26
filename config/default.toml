@@ -1,14 +1,21 @@
+#service mujTv or sledovaniTv
+service = "mujTv"
+
 # How many days to scrape from today
-days = 5
+days = 4
 
 # How many days in past to get
 daysBack = 1
 
-# Mujtv program IDs
-channelIds = ["ct1", "ct2", "ct24", "ctdecko", "ctart", "ct4sport", "nova", "novacinema", "fanda", "smichov", "nova_lady", "telka", "primafamily", "primacool", "prima_max", "primalove", "prima_krimi", "prima_show", "prima_star", "primazoom", "prima_news", "primacomedy", "barrandov", "barrandovplus", "kinobarrandov", "Seznam", "jojfamily", "nova_lady"]
+# slefovaniTv program IDs
+channelIds-sledovaniTv = ["ct1", "ct2", "ct24", "ctdecko", "ctart", "ct4sport", "nova", "novacinema", "fanda", "smichov", "nova_lady", "telka", "primafamily", "primacool", "prima_max", "primalove", "prima_krimi", "prima_show", "prima_star", "primazoom", "prima_news", "primacomedy", "barrandov", "barrandovplus", "kinobarrandov", "Seznam", "jojfamily", "nova_lady"]
+
+# mujTvProgram program IDs
+channelIds-mujTv = ["Animal Planet", "Barrandov Krimi", "CNN Prima NEWS HD","CS Film", "ČT :D HD", "ČT art HD", "ČT Sport HD", "ČT1 HD", "ČT2 HD", "ČT24 HD", "JOJ Cinema HD", "Kino Barrandov", "Nova Action HD", "Nova Cinema HD", "Nova Fun HD", "Nova Gold", "Nova HD", "Nova Lady", "Paramount Network", "Praha TV", "Prima COOL HD", "Prima HD", "Prima KRIMI HD", "Prima LOVE HD", "Prima MAX HD", "Prima Show", "Prima STAR", "Prima ZOOM HD", "PrimaPlus.cz", "SPORT5", "Televize Seznam", "TV Barrandov HD", "A11"]
 
 # Channels to add +1 channels
-channelsPlusOne = ["primafamily"]
+channelsPlusOne-sledovaniTv = ["primafamily"]
+channelsPlusOne-mujTv = ["4"]
 
 # Set timezone according to js timezone, we handle dst automatically...
 timezone = "Europe/Prague"
