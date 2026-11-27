@@ -73,6 +73,14 @@ const cacheFolder = `${__dirname}/cache`;
 const xmlFileName = config.get(`xmlFileName`);
 let epgXml;
 
+//TMDB enrichment, see [tmdb] section in ./config/default.toml
+const {Tmdb, normalize, limitText, buildDescription} = require(`./packages/tmdb.js`);
+const tmdbConfig = config.has(`tmdb`) ? JSON.parse(JSON.stringify(config.get(`tmdb`))) : {};
+tmdbConfig.cacheDir = path.resolve(__dirname, tmdbConfig.cacheDir || `cache-tmdb`);
+const tmdb = new Tmdb(tmdbConfig);
+//too long descriptions crash Kodi
+const maxDescriptionBytes = config.has(`maxDescriptionBytes`) ? config.get(`maxDescriptionBytes`) : 1000;
+
 //set logger
 const Logger = require(`./packages/Logger.js`);
 Logger.setSeverity(config.get(`logLevel`))
@@ -196,7 +204,7 @@ main();
             process.stdout.write(`C`);
             //log.info(programme);
           } else {
-            programme = await scrapeSites(programme, channel.id, CSTVSoup);
+            programme = await scrapeSites(programme, channel, CSTVSoup);
             //log.info("scraping");
             process.stdout.write(`N`);
           }
@@ -213,8 +221,9 @@ main();
             "start": programme.startTime + tzString,
             "stop": programme.endTime + tzString,
             "title": programme.title,
-            "desc": programme.description,
-            "date": programme.year,
+            "desc": limitText(programme.description, maxDescriptionBytes),
+            "date": programme.year || undefined,
+            "credits": programme.credits,
             "categories": programme.genresKodi,
             "rating":"",
             "episodeNum": programme.episodeNum,
@@ -289,6 +298,13 @@ main();
     await fs.writeFileSync(`${__dirname}/${xmlFileName}`, xmlFinal);
     //log.info(``)
     log.info(`Epg saved to ${__dirname}/${xmlFileName}`);
+    if (tmdb.options.enabled){
+      const s = tmdb.stats;
+      log.info(`TMDB: ${s.matched} matched (${s.episodes} episodes), ${s.notFound} not found, ${s.skipped} skipped, ${s.errors} errors`);
+      if (tmdb.lastError){
+        log.warn(`TMDB last error: ${tmdb.lastError}${tmdb.disabled ? ` (lookups were disabled)` : ``}`);
+      }
+    }
     //let formattedXml = await formatXml(xmlFinal)
     //log.info(`xml`, xmlFinal)
     let duration = new Date() - startTime
@@ -309,8 +325,10 @@ function formatTime(_time){
   return time;
 }
 
-async function scrapeSites(_programme, _channelId, _CSTVSoup){
+async function scrapeSites(_programme, _channel, _CSTVSoup){
   let programme = _programme;
+  //keep the untouched title for TMDB search, rating gets appended to it later
+  const epgTitle = programme.title;
   //log.info("PPPP ", programme);
   //lets format episode num
   //let episodeNum;
@@ -384,20 +402,42 @@ async function scrapeSites(_programme, _channelId, _CSTVSoup){
       }
     
   }*/
-  //log.info("!!!!POSTER",infoCSFD);
-  //add poster
-  //let poster;
-  if (infoCSFD?.poster){
-    programme.poster = {
-            type: 'poster',
-            value: infoCSFD.poster           
-      }
-  } else if (CSTVInfo?.poster){
-    programme.poster = {
-            type: 'poster',
-            value: CSTVInfo.poster           
-      }
+  //find the programme on TMDB (null if disabled / not found / not available)
+  //CSFD data is used as a hint only if its title really is the same, the CSFD search is not strict
+  const csfdSame = Boolean(infoCSFD.csfd && normalize(infoCSFD.title) == normalize(epgTitle));
+  const infoTMDB = await tmdb.lookup({
+    title: epgTitle,
+    year: programme.year || (csfdSame && infoCSFD.year),
+    altTitles: ((csfdSame && infoCSFD.titlesOther) || [])
+      .filter(t => /USA|Velká Británie|anglický|původní/i.test(t.country))
+      .map(t => t.title).slice(0, 2),
+    directors: [
+      ...(programme.director || []),
+      ...((csfdSame && infoCSFD.creators?.directors) || []).map(d => d.name)
+    ],
+    isSeries: genresCZ.some(g => normalize(g) == `serial`) ||
+      (Boolean(programme.episodeNum) && !genresCZ.some(g => normalize(g) == `film`)),
+    season: programme.episode?.[0],
+    episode: programme.episode?.[1],
+    channelId: _channel.id,
+    channelName: String(_channel.name),
+    genres: genresCZ,
+    durationMinutes: getDurationMinutes(programme.startTime, programme.endTime)
+  });
+  //text info is taken from TMDB only when updateInfo is on
+  const tmdbText = tmdb.options.updateInfo ? infoTMDB : null;
+  if (infoTMDB){
+    process.stdout.write(`M`);
+    if (programme.genresKodi.length < 1){
+      programme.genresKodi = tmdb.kodiGenres(infoTMDB.genreIds);
+    }
   }
+  //add poster
+  programme.poster = selectPoster(
+    infoTMDB?.image,
+    infoCSFD?.poster || CSTVInfo?.poster,
+    _channel.icon
+  );
   //log.debug(episodeNum)
   //get rating and add it to title
   if (infoCSFD.csfd && infoCSFD.rating){
@@ -428,12 +468,15 @@ async function scrapeSites(_programme, _channelId, _CSTVSoup){
     descFirsLine = programme.episodeNum?.value || "";
   }
   //add year into first line desc
-  if (programme.year || infoCSFD?.year){
+  if (!programme.year){
+    programme.year = infoCSFD?.year || tmdbText?.year || "";
+  }
+  if (programme.year){
     if (descFirsLine != ""){
       descFirsLine += ` - `
     }
     //lets add year to the first line
-    descFirsLine = descFirsLine + programme.year || infoCSFD.year;
+    descFirsLine = descFirsLine + programme.year;
   }
   //add genre to first line
   //log.debug(genresCZ);
@@ -453,57 +496,39 @@ async function scrapeSites(_programme, _channelId, _CSTVSoup){
       descFirsLine = descFirsLine + genresCZ[i];
     }
   }
-  //finally add description
-  if (descFirsLine){
-    //add first line if there is any
-    programme.description = `${descFirsLine}\n${programme.description}`
-  }
-  //add info after desc
-  let descLastLine = "";
-  if (infoCSFD.csfd && infoCSFD.creators?.directors){
-    //we add direcotors here
-    let directors = infoCSFD.creators.directors;
-    for (let i in directors){
-      if ( i > 2){
-        //we want to add max 3 directors
-        break;
-      }
-      let director = directors[i];
-      if (i == 0){
-        descLastLine = descLastLine + `Directed by: `
-      } else {
-        descLastLine = descLastLine + ` / `
-      }
-      descLastLine = descLastLine + director.name
+  //description from TMDB, it is returned only if it exists in the configured language
+  if (tmdbText && tmdb.options.replaceDescription){
+    if (!tmdbText.isSeries){
+      programme.description = tmdbText.overview || programme.description;
+    } else {
+      //episode text first, the general series text only if we have nothing else
+      programme.description = tmdbText.episodeOverview || programme.description || tmdbText.overview;
     }
   }
-  if (infoCSFD.csfd && infoCSFD.creators?.actors){
-    if (descLastLine != ""){
-      //we add a new line, if there is anything in last line...
-      descLastLine = descLastLine + "\n"
-    }
-    //we add actors here
-    let actors = infoCSFD.creators.actors;
-    for (let i in actors){
-      if ( i > 4){
-        //we want to add max 5 actors
-        break;
-      }
-      let actor = actors[i];
-      if (i == 0){
-        descLastLine = descLastLine + `Actors: `
-      } else {
-        descLastLine = descLastLine + ` / `
-      }
-      descLastLine = descLastLine + actor.name
-    }
+  //add directors and actors as the last two lines: TMDB first, then CSFD, then the EPG source
+  const firstFilled = (...lists) => lists.find(l => l?.length) || [];
+  const csfdNames = (list) => ((csfdSame && list) || []).map(p => p.name);
+  let directorsLabel = tmdb.options.directorsLabel;
+  let directors = firstFilled(
+    tmdbText?.directors,
+    csfdNames(infoCSFD.creators?.directors),
+    programme.director
+  );
+  const isCreator = directors.length < 1 && Boolean(tmdbText?.creators.length);
+  if (isCreator){
+    directors = tmdbText.creators;
+    directorsLabel = tmdb.options.creatorsLabel;
   }
+  let actors = firstFilled(tmdbText?.actors, csfdNames(infoCSFD.creators?.actors), programme.actor);
+  directors = directors.slice(0, tmdb.options.maxDirectors);
+  actors = actors.slice(0, tmdb.options.maxActors);
+  programme.credits = { directors: isCreator ? [] : directors, actors };
 
-
-  if (descLastLine != ""){
-    //and finally add it here
-    programme.description = programme.description + "\n" + descLastLine;
-  }
+  //first line + description + credits, shortened to the limit
+  programme.description = buildDescription(descFirsLine, programme.description, [
+    directors.length ? directorsLabel + directors.join(` / `) : ``,
+    actors.length ? tmdb.options.actorsLabel + actors.join(` / `) : ``
+  ], maxDescriptionBytes);
 
   //we need to format time to xmltv format...
   programme.startTime = await formatTime(programme.startTime);
@@ -511,6 +536,29 @@ async function scrapeSites(_programme, _channelId, _CSTVSoup){
   //log.info("PXXXXXX", programme);
   //log.info("EXXXTRAAA", extra);
   return (programme);
+}
+
+//duration from "YYYYMMDDHHMM" or "YYYY-MM-DD HH:MM" strings, 0 if unknown
+function getDurationMinutes(_start, _end){
+  const toDate = (t) => {
+    const d = String(t || ``).replace(/\D/g, ``);
+    return Date.UTC(d.slice(0,4), d.slice(4,6) - 1, d.slice(6,8), d.slice(8,10), d.slice(10,12));
+  };
+  const minutes = (toDate(_end) - toDate(_start)) / 60000;
+  return minutes > 0 ? minutes : 0;
+}
+
+//picks the programme image according to tmdb.poster = "always" | "missing" | "never"
+function selectPoster(_tmdbImage, _epgPoster, _channelLogo){
+  const mode = tmdb.options.enabled ? tmdb.options.poster : `never`;
+  let candidates = [_epgPoster];
+  if (mode === `always`) candidates = [_tmdbImage, _epgPoster];
+  if (mode === `missing`) candidates = [_epgPoster, _tmdbImage];
+  if (tmdb.options.enabled && tmdb.options.channelLogoFallback) candidates.push(_channelLogo);
+  let url = candidates.find(Boolean);
+  if (!url) return undefined;
+  if (url.startsWith(`//`)) url = `https:${url}`;
+  return { type: `poster`, value: url };
 }
 
 async function getProgrammeExtendedInfo(_programme){
@@ -592,7 +640,7 @@ async function getProgrammeExtendedInfo(_programme){
         let parentId = CSFDExtendedInfo?.parentId;
         while (parentId){
           //log.info("finding poster for " + parentId)
-          let CSFDextendedInfoParrent = await csfd.movie(parentId) || null;
+          let CSFDExtendedInfoParrent = await csfd.movie(parentId) || null;
           //log.info("New parrent id: " + extendedInfoParrent.parentId);
           if (CSFDExtendedInfoParrent?.poster){
             CSFDExtendedInfo.poster = CSFDExtendedInfoParrent.poster;
@@ -617,6 +665,7 @@ async function getProgrammeExtendedInfo(_programme){
         "csfdid": progId,
         "csfdLink": CSFDExtendedInfo.url,
         "title": CSFDExtendedInfo.title,
+        "titlesOther": CSFDExtendedInfo.titlesOther,
         "year": CSFDExtendedInfo.year,
         "descriptions": CSFDExtendedInfo.descriptions,
         "genres": CSFDExtendedInfo.genres,

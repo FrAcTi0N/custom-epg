@@ -102,3 +102,8 @@ dist
 
 # TernJS port file
 .tern-port
+
+# EPG caches and local secrets
+cache-tmdb/
+cache-imdb/
+config/local.toml

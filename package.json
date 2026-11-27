@@ -1,16 +1,17 @@
 {
   "dependencies": {
-    "axios": "^1.2.1",
+    "axios": "^1.5.1",
     "cheerio": "^1.0.0-rc.12",
-    "config": "^3.3.8",
-    "file-system-cache": "^2.0.1",
+    "config": "^3.3.12",
+    "dayjs": "^1.11.10",
+    "file-system-cache": "^2.4.4",
     "html-prettify": "^1.0.7",
     "jssoup": "^0.0.15",
-    "luxon": "^3.1.1",
-    "node-csfd-api": "^2.5.0",
+    "luxon": "^3.4.3",
+    "node-csfd-api": "^2.7.7",
     "parse5": "^7.1.2",
     "toml": "^3.0.0",
     "xml-js": "^1.6.11",
-    "xpath": "^0.0.32"
+    "xpath": "^0.0.33"
   }
 }

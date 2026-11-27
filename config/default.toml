@@ -25,3 +25,58 @@ xmlFileName = "epg.xml"
 
 # Log level - 0 = "DEBUG", 1 = "INFO", 2 = "WARNING", 3 = "ERROR"]
 logLevel = 0
+
+# Maximum length of a programme description in bytes (Czech characters take 2), long ones crash Kodi
+maxDescriptionBytes = 1000
+
+[tmdb]
+# Search every film / series on themoviedb.org by its title
+enabled = true
+
+# "API Key" or "API Read Access Token" from themoviedb.org -> Settings -> API.
+# Do NOT put it here, use config/local.toml (ignored by git) or the TMDB_API_KEY variable.
+apiKey = ""
+
+# Language of titles and descriptions
+language = "cs-CZ"
+
+# Update additional info (description, year, directors, actors) from TMDB. false = only images
+updateInfo = true
+# Use TMDB description if there is one in the language above (series: description of the episode)
+replaceDescription = true
+
+# "always" = TMDB image wins, "missing" = only if CSFD/CT has none, "never" = no TMDB images
+poster = "always"
+# "landscape" = fanart (backdrop), poster only if there is none; "poster" = portrait poster
+imageShape = "landscape"
+# Series: "backdrop" = fanart of the series, "still" = picture from the episode
+episodeImage = "backdrop"
+# w300, w780, w1280, original
+backdropSize = "w780"
+posterSize = "w500"
+# Use channel logo for programmes without any picture
+channelLogoFallback = true
+
+maxDirectors = 3
+maxActors = 5
+directorsLabel = "Directed by: "
+creatorsLabel = "Created by: "
+actorsLabel = "Actors: "
+
+# Matching - a title must match and also the year (+-1) or director.
+# false = programmes without a known year are searched too (more wrong matches)
+requireYear = true
+minDurationMinutes = 20
+# channel names (without " HD") or ids
+skipChannels = ["ČT24", "ČT Sport", "CNN Prima NEWS", "SPORT5"]
+skipGenres = ["Zpravodajství", "Zpravodajský", "Zprávy", "Publicistika", "Publicistický", "Sport"]
+skipTitles = ["Přestávka ve vysílání", "Teleshopping", "Teleshoping", "Počasí"]
+
+# Cache (days) for found / not found
+cacheDays = 14
+missCacheDays = 3
+cacheDir = "cache-tmdb"
+requestDelayMs = 50
+timeoutMs = 10000
+# After this many failed requests in a row TMDB is skipped for the rest of the run
+maxFailures = 5

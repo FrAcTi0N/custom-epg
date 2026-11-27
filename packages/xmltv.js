@@ -93,6 +93,19 @@ class XmlTv {
         channels.forEach(c => this.addChannel(c))
     }
 
+    /**
+     * @param {Object} [credits]
+     * @param {string[]} [credits.directors]
+     * @param {string[]} [credits.actors]
+     */
+    _credits(credits) {
+        if (!credits?.directors?.length && !credits?.actors?.length) return undefined
+        return {
+            director: (credits.directors || []).map(x => ({ _text: x })),
+            actor: (credits.actors || []).map(x => ({ _text: x }))
+        }
+    }
+
     addProgramme(programme) {
         let p = programme
         let id = '' + p.channel + p.start + p.stop
@@ -107,6 +120,7 @@ class XmlTv {
                 },
                 title: p.title,
                 desc: p.desc,
+                credits: this._credits(p.credits),
                 date: p.date,
                 category: p.categories,
                 rating: p.rating,
@@ -118,11 +132,11 @@ class XmlTv {
                 //    _attributes: {type: "poster"},
                 //    _text: p.poster.value
                 //},
-                icon:  {
+                icon: p.poster?.value ? {
                     _attributes: {
-                        src: p.poster?.value
+                        src: p.poster.value
                     }
-                },
+                } : undefined,
                 url: p.url,
             }
     
